@@ -1,0 +1,56 @@
+name: Build Windows exe
+
+# Agentic Windows build + test: runs the test suite on a real Windows
+# runner, builds NetAdjust.exe with PyInstaller, smoke-tests the built
+# exe (Load example path via --smoke), and uploads the exe as an
+# artifact so it can be downloaded without a local Windows build.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: python -m pip install -e .[dev]
+
+      - name: Test suite
+        run: python -m pytest -q
+
+      - name: Build exe (PyInstaller)
+        run: python build.py
+
+      - name: Smoke-test the built exe
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath ".\dist\NetAdjust.exe" -ArgumentList "--smoke" -Wait -PassThru
+          Write-Host "NetAdjust.exe --smoke exit code: $($p.ExitCode)"
+          if ($p.ExitCode -ne 0) { throw "Smoke test failed with exit code $($p.ExitCode)" }
+
+      - name: Upload exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NetAdjust-windows
+          path: dist/NetAdjust.exe
+          if-no-files-found: error
+
+      - name: Attach exe to release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -ne 0) { gh release create $tag --title "NetAdjust $tag" --generate-notes }
+          gh release upload $tag "dist/NetAdjust.exe" --clobber

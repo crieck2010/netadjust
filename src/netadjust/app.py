@@ -8,6 +8,7 @@ create a window; call main().
 from __future__ import annotations
 
 import math
+import sys
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
@@ -16,7 +17,7 @@ from . import __version__
 from .engine.adjust1d import adjust_level_network
 from .engine.adjust2d import adjust_network_2d
 from .engine.angles import ARCSEC_PER_RAD
-from .engine.example import example_project
+from .engine.example import TRUE, example_project
 from .engine.io import load_project
 from .engine.models import Project
 from .engine.report import adjusted_csv, render_text
@@ -198,7 +199,64 @@ class NetAdjustApp:
             Path(path).write_text(adjusted_csv(self.results[0]), encoding="utf-8")
 
 
+def _smoke_log(msg: str) -> None:
+    # A windowed PyInstaller exe may have no stdout; never let logging fail.
+    try:
+        print(msg, flush=True)
+    except Exception:
+        pass
+
+
+def run_smoke() -> int:
+    """Headless self-test used by CI: build the window, load the bundled
+    example (the same code path as the "Load example" button), run the
+    adjustment, and verify the tables, report, and adjusted coordinates.
+    Returns 0 on success, 1 on any failure.
+    """
+    root = None
+    try:
+        root = tk.Tk()
+        app = NetAdjustApp(root)
+        app.load_example()
+        root.update_idletasks()
+        root.update()
+        if not app.results:
+            raise AssertionError("Load example produced no adjustment results")
+        rows = app.coord_tree.get_children()
+        if len(rows) < len(TRUE):
+            raise AssertionError(f"coordinate table has {len(rows)} rows, expected >= {len(TRUE)}")
+        report = app.report_text.get("1.0", "end").strip()
+        if not report:
+            raise AssertionError("report tab is empty after Load example")
+        if "Adjusted" not in app.status.cget("text"):
+            raise AssertionError(f"unexpected status text: {app.status.cget('text')!r}")
+        res2d = next(r for r in app.results if r.dimension == "2D")
+        for pid, (e_true, n_true, _h) in TRUE.items():
+            adj = res2d.adjusted[pid]
+            if abs(adj["e"] - e_true) > 0.01 or abs(adj["n"] - n_true) > 0.01:
+                raise AssertionError(
+                    f"{pid}: adjusted ({adj['e']:.4f}, {adj['n']:.4f}) is >10 mm "
+                    f"from truth ({e_true:.3f}, {n_true:.3f})"
+                )
+        _smoke_log(
+            f"SMOKE OK: {len(app.results)} adjustments, sigma0(2D)={res2d.sigma0:.3f}, "
+            f"all adjusted coordinates within 10 mm of truth"
+        )
+        return 0
+    except Exception as exc:
+        _smoke_log(f"SMOKE FAILED: {exc}")
+        return 1
+    finally:
+        if root is not None:
+            try:
+                root.destroy()
+            except Exception:
+                pass
+
+
 def main() -> None:
+    if "--smoke" in sys.argv:
+        raise SystemExit(run_smoke())
     root = tk.Tk()
     NetAdjustApp(root)
     root.mainloop()
