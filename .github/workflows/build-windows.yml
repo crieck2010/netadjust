@@ -11,6 +11,9 @@ on:
     branches: [main]
     tags: ["v*"]
 
+permissions:
+  contents: write # attach the exe to a GitHub Release on version tags
+
 jobs:
   build-windows:
     runs-on: windows-latest
