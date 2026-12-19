@@ -15,13 +15,19 @@ JSON format (angles in decimal degrees, DMS strings, or explicit radians)::
         {"type": "azimuth", "from": "A", "to": "B", "value_deg": 90.0, "sigma_arcsec": 3},
         {"type": "coordinate", "point": "A", "coord": "e", "value": 1000.0, "sigma": 0.002},
         {"type": "height_diff", "from": "A", "to": "B", "value": 1.234, "sigma": 0.002},
-        {"type": "height", "point": "B", "value": 101.234, "sigma": 0.003}
+        {"type": "height", "point": "B", "value": 101.234, "sigma": 0.003},
+        {"type": "gps_vector", "from": "A", "to": "B",
+         "d_e": 200.01, "d_n": 0.02, "d_h": 1.25,
+         "cov": {"ee": 0.0001, "en": 0.0, "eh": 0.0,
+                 "nn": 0.0001, "nh": 0.0, "hh": 0.0004}}
       ]
     }
 
 CSV bundle: a directory (or a points.csv path) containing points.csv and
 observations.csv with the same field names as columns; angle values go in
-`value_deg` or `value_dms`, angular sigmas in `sigma_arcsec`.
+`value_deg` or `value_dms`, angular sigmas in `sigma_arcsec`. An optional
+vectors.csv in the same directory carries GNSS baselines (columns:
+from, to, d_e, d_n, d_h, cov_ee, cov_en, cov_eh, cov_nn, cov_nh, cov_hh).
 """
 
 from __future__ import annotations
@@ -38,6 +44,7 @@ from .models import (
     CoordinateObs,
     DirectionObs,
     DistanceObs,
+    GpsVectorObs,
     HeightDiffObs,
     HeightObs,
     Point,
@@ -77,6 +84,16 @@ def _obs_from_dict(d: dict):
         return HeightDiffObs(d["from"], d["to"], float(d["value"]), float(d["sigma"]))
     if t == "height":
         return HeightObs(d["point"], float(d["value"]), float(d["sigma"]))
+    if t == "gps_vector":
+        cov = d["cov"]
+        if isinstance(cov, dict):
+            terms = tuple(float(cov[k]) for k in ("ee", "en", "eh", "nn", "nh", "hh"))
+        else:
+            terms = tuple(float(x) for x in cov)
+        return GpsVectorObs(
+            d["from"], d["to"],
+            float(d["d_e"]), float(d["d_n"]), float(d["d_h"]), terms,
+        )
     raise ValueError(f"Unknown observation type: {t!r}")
 
 
@@ -130,14 +147,29 @@ def load_project(path: str | Path) -> Project:
         point_rows = list(csv.DictReader(f))
     with open(directory / "observations.csv", newline="", encoding="utf-8") as f:
         obs_rows = list(csv.DictReader(f))
+    obs_dicts = [
+        {k: _csv_cast(v) for k, v in row.items() if v not in ("", None)} for row in obs_rows
+    ]
+    # Optional vectors.csv: one GNSS baseline per row, covariance terms in
+    # columns cov_ee, cov_en, cov_eh, cov_nn, cov_nh, cov_hh.
+    vectors_path = directory / "vectors.csv"
+    if vectors_path.exists():
+        with open(vectors_path, newline="", encoding="utf-8") as f:
+            for row in csv.DictReader(f):
+                r = {k: _csv_cast(v) for k, v in row.items() if v not in ("", None)}
+                obs_dicts.append({
+                    "type": "gps_vector",
+                    "from": r["from"], "to": r["to"],
+                    "d_e": r["d_e"], "d_n": r["d_n"], "d_h": r["d_h"],
+                    "cov": {"ee": r["cov_ee"], "en": r["cov_en"], "eh": r["cov_eh"],
+                            "nn": r["cov_nn"], "nh": r["cov_nh"], "hh": r["cov_hh"]},
+                })
     data = {
         "name": directory.name,
         "points": [
             {k: _csv_cast(v) for k, v in row.items() if v not in ("", None)} for row in point_rows
         ],
-        "observations": [
-            {k: _csv_cast(v) for k, v in row.items() if v not in ("", None)} for row in obs_rows
-        ],
+        "observations": obs_dicts,
     }
     # CSV booleans arrive as strings.
     for pd in data["points"]:
@@ -190,6 +222,12 @@ def project_to_dict(project: Project) -> dict:
         elif o.kind == "height":
             obs.append({"type": "height", "point": o.point,
                         "value": o.value, "sigma": o.sigma})
+        elif o.kind == "gps_vector":
+            ee, en, eh, nn, nh, hh = o.cov
+            obs.append({"type": "gps_vector", "from": o.frm, "to": o.to,
+                        "d_e": o.d_e, "d_n": o.d_n, "d_h": o.d_h,
+                        "cov": {"ee": ee, "en": en, "eh": eh,
+                                "nn": nn, "nh": nh, "hh": hh}})
     return {"name": project.name, "units": project.units, "points": pts, "observations": obs}
 
 

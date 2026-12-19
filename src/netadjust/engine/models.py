@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 
 
@@ -86,8 +87,46 @@ class HeightObs:
     kind: str = "height"
 
 
+@dataclass
+class GpsVectorObs:
+    """A GNSS baseline vector: observed coordinate differences from
+    `frm` to `to` with their full 3x3 covariance.
+
+    `cov` holds the 6 unique covariance terms in the order
+    (ee, en, eh, nn, nh, hh) for the component order (d_e, d_n, d_h).
+    Per Decision D1 the 2D adjustment uses the (d_e, d_n) part with its
+    2x2 marginal covariance, and the 1D adjustment uses d_h with
+    sigma = sqrt(cov_hh); the E/N-H cross terms (eh, nh) are stored
+    here and reported as set aside by the split, never dropped.
+    """
+
+    frm: str
+    to: str
+    d_e: float
+    d_n: float
+    d_h: float
+    cov: tuple[float, float, float, float, float, float]
+    kind: str = "gps_vector"
+
+    def __post_init__(self) -> None:
+        if len(self.cov) != 6:
+            raise ValueError("gps_vector cov needs exactly 6 terms (ee, en, eh, nn, nh, hh)")
+        ee, _en, _eh, nn, _nh, hh = self.cov
+        if ee <= 0 or nn <= 0 or hh <= 0:
+            raise ValueError("gps_vector covariance diagonal terms (ee, nn, hh) must be positive")
+
+    def cov3(self) -> tuple[tuple[float, float, float], ...]:
+        ee, en, eh, nn, nh, hh = self.cov
+        return ((ee, en, eh), (en, nn, nh), (eh, nh, hh))
+
+    @property
+    def sigma_h(self) -> float:
+        return math.sqrt(self.cov[5])
+
+
 Observation = (
-    DistanceObs | AngleObs | DirectionObs | AzimuthObs | CoordinateObs | HeightDiffObs | HeightObs
+    DistanceObs | AngleObs | DirectionObs | AzimuthObs | CoordinateObs
+    | HeightDiffObs | HeightObs | GpsVectorObs
 )
 
 TWO_D_KINDS = {"distance", "angle", "direction", "azimuth", "coordinate"}
@@ -106,6 +145,9 @@ class Project:
 
     def obs_1d(self) -> list[Observation]:
         return [o for o in self.observations if o.kind in ONE_D_KINDS]
+
+    def obs_vectors(self) -> list[GpsVectorObs]:
+        return [o for o in self.observations if o.kind == "gps_vector"]
 
 
 @dataclass
