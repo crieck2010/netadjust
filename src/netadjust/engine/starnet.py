@@ -10,7 +10,11 @@ Supported (the common documented STAR*NET forms):
 
   Inline commands (leading '.'):
     .UNITS METERS|FEET      project units (default METERS)
-    .ORDER NE|EN            coordinate order on C lines (default NE)
+    .ORDER NE|EN            coordinate order on C lines (default NE);
+                            .ORDER also accepts the point-order tokens
+                            ATFROMTO / FROMATTO for measurement records
+                            (MicroSurvey Import Guide, Carlson page);
+                            both token kinds may appear in one .ORDER
     .ANGLES DMS|DD          angle input mode (default DMS)
     .INSTRUMENT name a c p  default standard errors from an instrument
                             record: angle (arcsec), distance constant,
@@ -32,8 +36,17 @@ Supported (the common documented STAR*NET forms):
                             station form one setup (shared orientation
                             unknown); a new station or an intervening
                             record starts a new setup
-    L frm-to dh [se]        differential level height difference
-    HD frm-to dh [se]       same as L
+    L frm-to dh [w]         differential level height difference. The
+                            optional third field is NOT a standard error:
+                            per MicroSurvey's Import Guide (leveling,
+                            "Legacy Manual Notes") it is the weighting
+                            value — the distance between the benchmarks
+                            or the number of turns — and the sigma is
+                            derived as LEVEL_COEF * sqrt(w). With no
+                            third field the flat documented default
+                            sigma applies.
+    HD frm-to dh [w]        same as L (HD itself is not vendor-
+                            documented; kept as an alias)
 
   '#' starts a comment; text after '&' on a data line is a descriptor
   and is ignored. Angles are DMS strings (DDD-MM-SS.s) unless .ANGLES DD
@@ -44,6 +57,12 @@ Missing precisions (Decision D4): a record with no standard error uses
 the current .INSTRUMENT/default value if one was declared, otherwise the
 documented NetAdjust defaults below; either way the line is reported as
 "converted" with a note naming the sigma that was applied.
+
+Known STAR*NET records that are deliberately NOT imported (each is
+reported as skipped with a specific note, never as "unrecognised"):
+PH (geodetic lat/lon/ellipsoid-height position), SS (sideshot),
+TB/T/TE (traverse records — documented family, not yet implemented),
+DV (3D slope/zenith), V (zenith angle). See KNOWN_UNSUPPORTED.
 
 GPS vectors (STAR*NET presentations vary by version and exporter; the
 supported presentation is the G/G2 pair below — anything else is
@@ -80,7 +99,33 @@ from .models import (
 # record nor the file states a precision; always flagged in the report.
 DEFAULT_DIST_SIGMA = 0.005  # project units
 DEFAULT_ANGLE_SIGMA_ARCSEC = 5.0
-DEFAULT_LEVEL_SIGMA = 0.003  # project units
+DEFAULT_LEVEL_SIGMA = 0.003  # project units; for an L record carrying a
+# weighting value w (distance or turns) it is the coefficient in
+# sigma = DEFAULT_LEVEL_SIGMA * sqrt(w) — the STAR*NET level weighting
+# model, in which precision degrades with the square root of the run
+# length / number of turns (MicroSurvey Import Guide, leveling pages).
+
+# STAR*NET record types documented by MicroSurvey (Import Guide) that
+# this importer deliberately does not convert. Each is reported as
+# skipped with the specific reason below.
+KNOWN_UNSUPPORTED = {
+    "PH": "geodetic position record (latitude, longitude, ellipsoid "
+          "height): NetAdjust is a grid (E/N) engine — supply grid "
+          "coordinates on a C line instead; nothing was imported",
+    "SS": "sideshot record: in STAR*NET a sideshot computes a point "
+          "outside the adjusted network; not a network observation",
+    "TB": "traverse record (begin traverse): documented STAR*NET "
+          "record family, not yet implemented in this importer",
+    "T": "traverse record: documented STAR*NET record family, not yet "
+         "implemented in this importer",
+    "TE": "traverse record (end traverse): documented STAR*NET record "
+          "family, not yet implemented in this importer",
+    "DV": "3D record (slope distance and/or zenith angle): NetAdjust "
+          "v1.1 adjusts 2D + 1D only — reduce to horizontal and use "
+          "D/A records instead",
+    "V": "zenith-angle record: a 3D observation, out of scope for the "
+         "2D + 1D engine",
+}
 
 _QUADRANT_RE = re.compile(r"^([NS])([0-9]+(?:\.[0-9]+)?(?:-[0-9]{1,2}-[0-9]+(?:\.[0-9]+)?)?)([EW])$", re.IGNORECASE)
 
@@ -198,6 +243,7 @@ def parse_starnet(text: str, name: str = "STAR*NET import") -> tuple[Project, Im
     report = ImportReport()
     defaults = _Defaults()
     order = "NE"
+    point_order = "FAT"  # .ORDER point order; FROMATTO is the default
     angle_mode = "DMS"
     setup_seq: dict[str, int] = {}
     last_m_at: str | None = None
@@ -267,12 +313,33 @@ def parse_starnet(text: str, name: str = "STAR*NET import") -> tuple[Project, Im
                 else:
                     report.add(line_no, raw, "skipped", f"unsupported units value {args[0]!r}")
             elif cmd == "ORDER" and args:
-                o = args[0].upper()
-                if o in ("NE", "EN"):
-                    order = o
-                    report.add(line_no, raw, "converted", f"coordinate order set to {o}")
+                # .ORDER carries two independent settings (MicroSurvey
+                # Import Guide): the coordinate order NE/EN and the
+                # measurement-record point order ATFROMTO/FROMATTO;
+                # either or both may appear on one line.
+                applied = []
+                unknown = []
+                for tok in args:
+                    t = tok.upper()
+                    if t in ("NE", "EN"):
+                        order = t
+                        applied.append(f"coordinate order {t}")
+                    elif t == "ATFROMTO":
+                        point_order = "ATF"
+                        applied.append("point order AtFromTo")
+                    elif t == "FROMATTO":
+                        point_order = "FAT"
+                        applied.append("point order FromAtTo")
+                    else:
+                        unknown.append(tok)
+                if applied:
+                    note = "; ".join(applied)
+                    if unknown:
+                        note += f"; ignored unrecognised token(s): {', '.join(unknown)}"
+                    report.add(line_no, raw, "converted", note)
                 else:
-                    report.add(line_no, raw, "skipped", f"unsupported .ORDER value {args[0]!r}")
+                    report.add(line_no, raw, "skipped",
+                               f"unsupported .ORDER value {args[0]!r}")
             elif cmd == "ANGLES" and args:
                 m = args[0].upper()
                 if m in ("DMS", "DD"):
@@ -402,7 +469,13 @@ def parse_starnet(text: str, name: str = "STAR*NET import") -> tuple[Project, Im
                     if len(stations) != 3 or not values:
                         bad("angle line needs: A bs-at-fs angle [se]")
                         continue
-                    bs, at, fs = stations
+                    if point_order == "ATF":
+                        # .ORDER ATFROMTO: stations are at-from-to.
+                        at, bs, fs = stations
+                        line_notes.append(
+                            "station order AtFromTo (.ORDER) applied")
+                    else:
+                        bs, at, fs = stations
                     for pid in (bs, at, fs):
                         ensure_point(pid, line_no, raw)
                     ang = _parse_angle_value(values[0], angle_mode)
@@ -439,7 +512,7 @@ def parse_starnet(text: str, name: str = "STAR*NET import") -> tuple[Project, Im
                         add_obs("converted", note)
                 elif code in ("L", "HD"):
                     if len(stations) != 2 or not values:
-                        bad("level line needs: L frm-to dh [se]")
+                        bad("level line needs: L frm-to dh [weight]")
                         continue
                     frm, to = stations
                     p_f = ensure_point(frm, line_no, raw)
@@ -450,9 +523,30 @@ def parse_starnet(text: str, name: str = "STAR*NET import") -> tuple[Project, Im
                         p_t.h = 0.0
                     dh = float(values[0])
                     if len(values) >= 2:
-                        sigma = float(values[1])
-                        proj.observations.append(HeightDiffObs(frm, to, dh, sigma))
-                        add_obs("converted" if line_notes else "imported")
+                        # Vendor semantics (MicroSurvey Import Guide,
+                        # leveling): the third field is the weighting
+                        # value — distance between the benchmarks or
+                        # number of turns — NOT a standard error.
+                        w = float(values[1])
+                        if w > 0:
+                            sigma = DEFAULT_LEVEL_SIGMA * math.sqrt(w)
+                            proj.observations.append(
+                                HeightDiffObs(frm, to, dh, sigma))
+                            add_obs(
+                                "converted",
+                                f"third field {w:g} is the STAR*NET level "
+                                f"weighting value (distance or turns), not "
+                                f"a standard error; sigma = "
+                                f"{DEFAULT_LEVEL_SIGMA} * sqrt({w:g}) = "
+                                f"{sigma:.5f} (documented level model)")
+                        else:
+                            sigma, why = defaults.level_sigma()
+                            proj.observations.append(
+                                HeightDiffObs(frm, to, dh, sigma))
+                            add_obs(
+                                "converted",
+                                f"non-positive weighting value ignored; "
+                                f"level sigma {sigma:.5f} from {why}")
                     else:
                         sigma, why = defaults.level_sigma()
                         proj.observations.append(HeightDiffObs(frm, to, dh, sigma))
@@ -515,6 +609,8 @@ def parse_starnet(text: str, name: str = "STAR*NET import") -> tuple[Project, Im
                            "GPS vector; covariance from the following G2 line")
                 report.add(line_no, raw, "converted",
                            f"covariance for the GPS vector on line {g['line_no']}")
+            elif code in KNOWN_UNSUPPORTED:
+                bad(KNOWN_UNSUPPORTED[code])
             else:
                 bad(f"unrecognised record type {code!r}")
         except (ValueError, IndexError) as exc:

@@ -134,10 +134,15 @@ def _hand_built_equivalent() -> Project:
         proj.observations.append(
             DirectionObs("D", to, parse_angle(v), sigma=5.0 * RAD_PER_ARCSEC,
                          setup="SN-D-1"))
-    dh = [("A", "B", 1.252), ("B", "C", 0.847), ("C", "D", -1.249),
-          ("D", "A", -0.852), ("A", "E", 1.503), ("E", "C", 0.599)]
-    for f, t, v in dh:
-        proj.observations.append(HeightDiffObs(f, t, v, sigma=0.003))
+    # Level sigmas follow the vendor weighting model verified in the
+    # v1.1.1 verification pass: the fixture's third field is the run
+    # distance, and sigma = 0.003 * sqrt(distance).
+    dh = [("A", "B", 1.252, 200), ("B", "C", 0.847, 200),
+          ("C", "D", -1.249, 200), ("D", "A", -0.852, 200),
+          ("A", "E", 1.503, 141), ("E", "C", 0.599, 141)]
+    for f, t, v, w in dh:
+        proj.observations.append(
+            HeightDiffObs(f, t, v, sigma=0.003 * w ** 0.5))
     return proj
 
 
