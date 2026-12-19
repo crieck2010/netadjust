@@ -177,7 +177,9 @@ class NetAdjustApp:
             if frm in res.adjusted and to in res.adjusted:
                 x1, y1 = xy(res.adjusted[frm]["e"], res.adjusted[frm]["n"])
                 x2, y2 = xy(res.adjusted[to]["e"], res.adjusted[to]["n"])
-                self.canvas.create_line(x1, y1, x2, y2, fill="#3d5a73")
+                # GNSS baselines in green; total-station lines in blue-grey.
+                colour = "#3fb950" if o.kind == "gps_vector" else "#3d5a73"
+                self.canvas.create_line(x1, y1, x2, y2, fill=colour)
         for pid, adj in res.adjusted.items():
             x, y = xy(adj["e"], adj["n"])
             self.canvas.create_oval(x - 4, y - 4, x + 4, y + 4, fill="#e8b13c", outline="")

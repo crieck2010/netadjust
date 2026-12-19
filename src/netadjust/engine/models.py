@@ -129,8 +129,8 @@ Observation = (
     | HeightDiffObs | HeightObs | GpsVectorObs
 )
 
-TWO_D_KINDS = {"distance", "angle", "direction", "azimuth", "coordinate"}
-ONE_D_KINDS = {"height_diff", "height"}
+TWO_D_KINDS = {"distance", "angle", "direction", "azimuth", "coordinate", "gps_vector"}
+ONE_D_KINDS = {"height_diff", "height", "gps_vector"}
 
 
 @dataclass
@@ -144,7 +144,18 @@ class Project:
         return [o for o in self.observations if o.kind in TWO_D_KINDS]
 
     def obs_1d(self) -> list[Observation]:
-        return [o for o in self.observations if o.kind in ONE_D_KINDS]
+        out: list[Observation] = []
+        for o in self.observations:
+            if o.kind in ("height_diff", "height"):
+                out.append(o)
+            elif o.kind == "gps_vector":
+                # The dH component joins the level network only when both
+                # endpoints carry approximate heights; otherwise it is not
+                # part of the 1D problem (adjust2d notes this in warnings).
+                pf, pt = self.points.get(o.frm), self.points.get(o.to)
+                if pf is not None and pt is not None and pf.h is not None and pt.h is not None:
+                    out.append(o)
+        return out
 
     def obs_vectors(self) -> list[GpsVectorObs]:
         return [o for o in self.observations if o.kind == "gps_vector"]

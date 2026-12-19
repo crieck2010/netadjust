@@ -15,7 +15,13 @@ import numpy as np
 
 from .adjust2d import DatumDefectError
 from .finalize import finalize_statistics
-from .models import AdjustmentResult, HeightDiffObs, HeightObs, Project
+from .models import AdjustmentResult, GpsVectorObs, HeightDiffObs, HeightObs, Project
+
+
+def _endpoints(o) -> list[str]:
+    if isinstance(o, (HeightDiffObs, GpsVectorObs)):
+        return [o.frm, o.to]
+    return [o.point]
 
 
 def adjust_level_network(project: Project) -> AdjustmentResult:
@@ -24,17 +30,13 @@ def adjust_level_network(project: Project) -> AdjustmentResult:
         raise ValueError("Project has no height observations")
     points = project.points
     for o in obs:
-        for pid in ([o.frm, o.to] if isinstance(o, HeightDiffObs) else [o.point]):
+        for pid in _endpoints(o):
             if points[pid].h is None:
                 raise ValueError(f"Point {pid} needs an approximate height")
 
     unk: dict[str, int] = {}
     for pid, pt in points.items():
-        involved = any(
-            (isinstance(o, HeightDiffObs) and pid in (o.frm, o.to))
-            or (isinstance(o, HeightObs) and o.point == pid)
-            for o in obs
-        )
+        involved = any(pid in _endpoints(o) for o in obs)
         if involved and not pt.fixed_h:
             unk[pid] = len(unk)
     n_unk = len(unk)
@@ -42,33 +44,33 @@ def adjust_level_network(project: Project) -> AdjustmentResult:
     rows, obsv, sig, labels, kinds = [], [], [], [], []
     for o in obs:
         row = np.zeros(n_unk)
-        if isinstance(o, HeightDiffObs):
+        if isinstance(o, (HeightDiffObs, GpsVectorObs)):
             if o.to in unk:
                 row[unk[o.to]] += 1.0
             if o.frm in unk:
                 row[unk[o.frm]] -= 1.0
-            approx = points[o.to].h - points[o.frm].h
-            labels.append(f"dh {o.frm}-{o.to}")
+            value = o.value if isinstance(o, HeightDiffObs) else o.d_h
+            sigma = o.sigma if isinstance(o, HeightDiffObs) else o.sigma_h
+            labels.append(f"dh {o.frm}-{o.to}" if isinstance(o, HeightDiffObs)
+                          else f"gps {o.frm}-{o.to} dH")
         else:
             if o.point in unk:
                 row[unk[o.point]] = 1.0
-            approx = points[o.point].h
+            value = o.value
+            sigma = o.sigma
             labels.append(f"height {o.point}")
         rows.append(row)
-        obsv.append(o.value)
-        sig.append(o.sigma)
+        obsv.append(value)
+        sig.append(sigma)
         kinds.append(o.kind)
-        # misclosure computed against approximations below via A x0
-        _ = approx
 
     A = np.array(rows)
     obsv = np.array(obsv)
     sig = np.array(sig)
-    x0 = np.array([points[pid].h for pid, _ in sorted(unk.items(), key=lambda kv: kv[1])])
     # Predicted at approximations for all points (fixed included):
     pred0 = []
     for o in obs:
-        if isinstance(o, HeightDiffObs):
+        if isinstance(o, (HeightDiffObs, GpsVectorObs)):
             pred0.append(points[o.to].h - points[o.frm].h)
         else:
             pred0.append(points[o.point].h)
@@ -91,7 +93,7 @@ def adjust_level_network(project: Project) -> AdjustmentResult:
 
     pred_final = []
     for o in obs:
-        if isinstance(o, HeightDiffObs):
+        if isinstance(o, (HeightDiffObs, GpsVectorObs)):
             pred_final.append(heights[o.to] - heights[o.frm])
         else:
             pred_final.append(heights[o.point])
@@ -109,6 +111,14 @@ def adjust_level_network(project: Project) -> AdjustmentResult:
         qxx=qxx,
         n_unknowns=n_unk,
     )
+
+    extra_warnings = [
+        f"GNSS vector {o.frm}-{o.to}: height/horizontal cross-covariances "
+        "(eh, nh) set aside by the 2D/1D split (spec D1); the stored "
+        "covariance is unchanged and will be used by a future 3D adjustment."
+        for o in project.obs_vectors()
+        if o.cov[2] != 0.0 or o.cov[4] != 0.0
+    ]
 
     sigma0 = stats["sigma0"]
     cov_scale = (sigma0**2) if sigma0 is not None else 1.0
@@ -137,5 +147,5 @@ def adjust_level_network(project: Project) -> AdjustmentResult:
         chi2_pass_95=stats["chi2_pass_95"],
         iterations=1,
         converged=True,
-        warnings=list(stats["warnings"]),
+        warnings=list(stats["warnings"]) + extra_warnings,
     )

@@ -26,6 +26,7 @@ from .models import (
     CoordinateObs,
     DirectionObs,
     DistanceObs,
+    GpsVectorObs,
     Project,
 )
 from .stats import error_ellipse
@@ -87,12 +88,16 @@ def adjust_network_2d(project: Project) -> AdjustmentResult:
             orient[s] = 0.0
 
     def build(crd, ori):
-        """Return (A, w, predicted, observed, sigmas, labels, kinds).
+        """Return (A, w, predicted, observed, sigmas, labels, kinds, P).
 
         w = observed - predicted, angle-wrapped where applicable; the
         linearized system is A dx ~= w with residuals v = w - A dx.
+        P is the (block-diagonal) weight matrix: scalar observations are
+        1x1 blocks 1/sigma^2; each GNSS vector contributes a dense 2x2
+        block, the inverse of its (dE, dN) marginal covariance.
         """
         rows, w, pred, obsv, sig, labels, kinds = [], [], [], [], [], [], []
+        blocks: list[tuple[int, np.ndarray]] = []
         for o in obs:
             row = np.zeros(n_unk)
             if isinstance(o, DistanceObs):
@@ -170,6 +175,26 @@ def adjust_network_2d(project: Project) -> AdjustmentResult:
                     row[unk[(o.point, o.coord)]] = 1.0
                 mis = v - p
                 labels.append(f"coord {o.point}.{o.coord}")
+            elif isinstance(o, GpsVectorObs):
+                # Two rows (dE, dN) sharing one dense weight block.
+                start = len(rows)
+                cov2 = np.array([[o.cov[0], o.cov[1]], [o.cov[1], o.cov[3]]])
+                blocks.append((start, cov2))
+                for axis, comp, label in ((0, o.d_e, "dE"), (1, o.d_n, "dN")):
+                    r = np.zeros(n_unk)
+                    if (o.to, "e" if axis == 0 else "n") in unk:
+                        r[unk[(o.to, "e" if axis == 0 else "n")]] += 1.0
+                    if (o.frm, "e" if axis == 0 else "n") in unk:
+                        r[unk[(o.frm, "e" if axis == 0 else "n")]] -= 1.0
+                    p = crd[o.to][axis] - crd[o.frm][axis]
+                    rows.append(r)
+                    w.append(comp - p)
+                    pred.append(p)
+                    obsv.append(comp)
+                    sig.append(math.sqrt(o.cov[0] if axis == 0 else o.cov[3]))
+                    labels.append(f"gps {o.frm}-{o.to} {label}")
+                    kinds.append(o.kind)
+                continue
             else:  # pragma: no cover - obs_2d filters kinds
                 continue
             rows.append(row)
@@ -178,25 +203,28 @@ def adjust_network_2d(project: Project) -> AdjustmentResult:
             obsv.append(v)
             sig.append(o.sigma)
             kinds.append(o.kind)
+        sig_arr_local = np.array(sig)
+        p_mat = np.diag(1.0 / sig_arr_local**2)
+        for start, cov2 in blocks:
+            p_mat[start:start + 2, start:start + 2] = np.linalg.inv(cov2)
         return (
             np.array(rows),
             np.array(w),
             np.array(pred),
             np.array(obsv),
-            np.array(sig),
+            sig_arr_local,
             labels,
             kinds,
+            p_mat,
         )
 
     # --- Gauss-Newton iteration ------------------------------------------
     converged = False
     iterations = 0
     for iterations in range(1, MAX_ITER + 1):
-        A, w, *_ = build(coords, orient)
-        sig_arr = np.array([o.sigma for o in obs])
-        Pw = w / sig_arr**2
-        N = A.T @ (A / sig_arr[:, None] ** 2)
-        rhs = A.T @ Pw
+        A, w, _pred, _obsv, _sig, _labels, _kinds, p_mat = build(coords, orient)
+        N = A.T @ p_mat @ A
+        rhs = A.T @ (p_mat @ w)
         try:
             dx = np.linalg.solve(N, rhs)
         except np.linalg.LinAlgError as exc:
@@ -219,14 +247,13 @@ def adjust_network_2d(project: Project) -> AdjustmentResult:
             break
 
     # --- finalize at the solution -----------------------------------------
-    A, w, pred, obsv, sig_arr, labels, kinds = build(coords, orient)
-    residuals = w - A @ np.zeros(n_unk)  # w at solution IS obs - predicted
-    # More precisely residuals = observed - predicted at final coordinates:
+    A, w, pred, obsv, sig_arr, labels, kinds, p_mat = build(coords, orient)
+    # Residuals = observed - predicted at the final coordinates.
     residuals = np.array(
         [wrap_pi(o - p) if k in ("angle", "azimuth", "direction") else o - p
          for o, p, k in zip(obsv, pred, kinds)]
     )
-    N = A.T @ (A / sig_arr[:, None] ** 2)
+    N = A.T @ p_mat @ A
     try:
         qxx = np.linalg.inv(N)
     except np.linalg.LinAlgError as exc:
@@ -242,6 +269,7 @@ def adjust_network_2d(project: Project) -> AdjustmentResult:
         a_matrix=A,
         qxx=qxx,
         n_unknowns=n_unk,
+        weight_matrix=p_mat,
     )
 
     sigma0 = stats["sigma0"]
@@ -271,6 +299,19 @@ def adjust_network_2d(project: Project) -> AdjustmentResult:
         ellipses[pid] = error_ellipse(cov_en, 0.95)
 
     warnings = list(stats["warnings"])
+    for o in project.obs_vectors():
+        if o.cov[2] != 0.0 or o.cov[4] != 0.0:
+            warnings.append(
+                f"GNSS vector {o.frm}-{o.to}: height/horizontal cross-covariances "
+                "(eh, nh) set aside by the 2D/1D split (spec D1); the stored "
+                "covariance is unchanged and will be used by a future 3D adjustment."
+            )
+        pf, pt = points[o.frm], points[o.to]
+        if pf.h is None or pt.h is None:
+            warnings.append(
+                f"GNSS vector {o.frm}-{o.to}: dH not adjusted "
+                "(an endpoint has no approximate height)."
+            )
     if not converged:
         warnings.append(f"Did not converge in {MAX_ITER} iterations.")
     if abs(stats["redundancy_sum"] - stats["dof"]) > 1e-6 and stats["dof"] > 0:
@@ -283,7 +324,7 @@ def adjust_network_2d(project: Project) -> AdjustmentResult:
         point_sigma=point_sigma,
         ellipses=ellipses,
         observations=stats["observations"],
-        n_obs=len(obs),
+        n_obs=len(stats["observations"]),
         n_unknowns=n_unk,
         dof=stats["dof"],
         vtpv=stats["vtpv"],

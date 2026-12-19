@@ -29,21 +29,33 @@ def finalize_statistics(
     a_matrix: np.ndarray,
     qxx: np.ndarray,
     n_unknowns: int,
+    weight_matrix: np.ndarray | None = None,
 ) -> dict:
     n = len(observed)
-    p_diag = 1.0 / sigmas**2
-    vtpv = float(np.sum(p_diag * residuals**2))
     dof = n - n_unknowns
+
+    if weight_matrix is not None:
+        # Correlated observations (GNSS vector components): full-matrix
+        # path. Qvv = P^-1 - A Qxx A^T; redundancy numbers are the
+        # diagonal of Qvv P, so correlations are respected throughout.
+        p_mat = weight_matrix
+        vtpv = float(residuals @ p_mat @ residuals)
+        qvv = np.linalg.inv(p_mat) - a_matrix @ qxx @ a_matrix.T
+        qvv_diag = np.maximum(np.diag(qvv), 0.0)
+        redundancy = np.diag(qvv @ p_mat)
+        sigma_resid = np.sqrt(qvv_diag)
+    else:
+        p_diag = 1.0 / sigmas**2
+        vtpv = float(np.sum(p_diag * residuals**2))
+        # Residual cofactor matrix (a priori scaling).
+        qvv = np.diag(sigmas**2) - a_matrix @ qxx @ a_matrix.T
+        qvv_diag = np.maximum(np.diag(qvv), 0.0)
+        redundancy = qvv_diag * p_diag
+        sigma_resid = np.sqrt(qvv_diag)
 
     sigma0 = None
     if dof > 0:
         sigma0 = float(np.sqrt(vtpv / dof))
-
-    # Residual cofactor matrix (a priori scaling).
-    qvv = np.diag(sigmas**2) - a_matrix @ qxx @ a_matrix.T
-    qvv_diag = np.maximum(np.diag(qvv), 0.0)
-    redundancy = qvv_diag * p_diag
-    sigma_resid = np.sqrt(qvv_diag)
 
     obs_results: list[ObsResult] = []
     for i in range(n):

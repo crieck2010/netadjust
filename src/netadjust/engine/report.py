@@ -33,6 +33,10 @@ def render_text(result: AdjustmentResult, project: Project) -> str:
     lines.append("SUMMARY")
     lines.append(f"  Observations: {result.n_obs}   Unknowns: {result.n_unknowns}   "
                  f"Degrees of freedom: {result.dof}")
+    n_vec = len(project.obs_vectors())
+    if n_vec:
+        lines.append(f"  GNSS vectors: {n_vec} (dE/dN adjusted in 2D, dH in 1D; "
+                     "one residual row per component)")
     lines.append(f"  Iterations: {result.iterations}   Converged: {result.converged}")
     lines.append(f"  v^T P v: {result.vtpv:.4f}")
     if result.sigma0 is not None:
