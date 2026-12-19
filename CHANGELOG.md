@@ -1,5 +1,39 @@
 # Changelog
 
+## [1.1.0] — 2026-12-18
+- STAR*NET .dat import (engine/starnet.py): coordinates with fixed/free
+  status, distances, angles, direction sets (shared orientation
+  unknown per setup), azimuths and quadrant bearings (converted to
+  azimuths), height differences, and .UNITS/.ORDER/.ANGLES/.INSTRUMENT
+  inline commands (instrument distance precision in const + ppm form is
+  expanded to a per-observation sigma). Every non-blank line is
+  accounted for in an ImportReport — imported, converted, or skipped
+  with its line number; nothing is silently dropped. Records without a
+  stated precision use file defaults or documented NetAdjust defaults
+  and are flagged as converted.
+- GNSS baseline-vector observations (gps_vector): observed ΔE/ΔN/ΔH
+  with the full 3×3 covariance per vector, in JSON projects and in an
+  optional vectors.csv in CSV bundles (old files load unchanged).
+  STAR*NET GPS G/G2 line pairs import onto the same model; a vector
+  without covariance data is reported unimportable — no covariance is
+  ever invented.
+- Engine: block-diagonal weights (each vector contributes the inverse
+  of its 2×2 (ΔE,ΔN) marginal covariance) and full-Qvv statistics, so
+  redundancy numbers and Baarda w-tests for vector components respect
+  their correlations. ΔH is adjusted in the 1D network with
+  sigma = sqrt(cov_hh); height/horizontal cross-covariances are stored
+  and reported as set aside by the 2D/1D split (a combined 3D
+  adjustment remains on the roadmap).
+- Reports list one residual row per vector component and a GNSS
+  vector count; the app plot draws GNSS baselines in green.
+- Bundled mixed example (total-station perimeter + GNSS ties to the
+  centre point) in examples/mixed-project.json.
+- Validation: 40 tests, including STAR*NET fixture equivalence with a
+  hand-built project (1 mm), zero-error vector recovery, diagonal
+  covariance equivalence with scalar observations (machine precision),
+  correlated Monte Carlo ellipse coverage (200 trials), a vector-only
+  datum-defect case, and a planted 5 cm component blunder.
+
 ## [0.1.1] — 2026-12-16
 - Added `--smoke` mode to the desktop app: builds the window, runs the
   Load example path, and verifies tables, report, and adjusted

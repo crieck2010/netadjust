@@ -31,10 +31,39 @@
 
 ```bash
 netadjust adjust network.json --out results/
+netadjust adjust network.dat --out results/
 netadjust demo --out demo-out/
 ```
 
 A project with both horizontal and height observations produces both a
 2D and a 1D result from the same file.
 
-Created 2026-10-29 · accompanies NetAdjust v0.1.0
+## STAR*NET files and GNSS vectors (v1.1)
+
+Open a `.dat` file in the app or pass it to the CLI and NetAdjust
+imports it, showing an import report that accounts for every line of
+the file: imported, converted (a quadrant bearing turned into an
+azimuth, a default sigma applied — the report says which), or skipped
+with its line number. Nothing is dropped silently. With `--out`, the
+CLI also writes the import report and the converted project as JSON.
+
+GNSS baselines enter a project as `gps_vector` observations (JSON,
+`vectors.csv`, or STAR*NET `G`/`G2` line pairs). Each vector is
+weighted by the inverse of its own covariance — the components are
+correlated, and the adjustment treats them that way. In the residual
+table a vector appears as three rows (dE, dN in the 2D result, dH in
+the 1D result), each with its own redundancy and w-test. In the plot,
+GNSS baselines are drawn green and total-station lines blue-grey.
+
+One limitation to know about: NetAdjust adjusts horizontal and height
+networks separately, so a vector's height/horizontal cross-covariances
+are set aside by that split. The report names every affected vector;
+the stored covariance is never altered, and a future combined 3D
+adjustment will use it in full. A GPS vector whose file carries no
+covariance is refused at import — NetAdjust will not invent one.
+
+The bundled mixed example (`examples/mixed-project.json`) is a
+total-station perimeter with GNSS vectors tying the centre point —
+a good template for real mixed jobs.
+
+Created 2026-10-29 · updated for NetAdjust v1.1.0, 2026-12-18

@@ -43,9 +43,18 @@ Supported (the common documented STAR*NET forms):
 Missing precisions (Decision D4): a record with no standard error uses
 the current .INSTRUMENT/default value if one was declared, otherwise the
 documented NetAdjust defaults below; either way the line is reported as
-"converted" with a note naming the sigma that was applied. GPS vector
-lines (G ...) are handled in load_starnet_gps (M4); see the bottom of
-this module.
+"converted" with a note naming the sigma that was applied.
+
+GPS vectors (STAR*NET presentations vary by version and exporter; the
+supported presentation is the G/G2 pair below — anything else is
+reported as skipped rather than guessed):
+
+  G frm-to dE dN dH           baseline components (project units)
+  G2 ee en eh nn nh hh        the vector's full 3x3 covariance, on the
+                              line immediately following its G line
+
+A G line with no following G2 line is reported as unimportable: no
+covariance is ever invented for a GPS vector (Decision D4).
 """
 
 from __future__ import annotations
@@ -61,6 +70,7 @@ from .models import (
     AzimuthObs,
     DirectionObs,
     DistanceObs,
+    GpsVectorObs,
     HeightDiffObs,
     Point,
     Project,
@@ -192,6 +202,15 @@ def parse_starnet(text: str, name: str = "STAR*NET import") -> tuple[Project, Im
     setup_seq: dict[str, int] = {}
     last_m_at: str | None = None
     current_setup: str | None = None
+    pending_gps: dict | None = None  # a G line waiting for its G2 covariance
+
+    def flush_gps() -> None:
+        nonlocal pending_gps
+        if pending_gps is not None:
+            report.add(pending_gps["line_no"], pending_gps["raw"], "skipped",
+                       "GPS vector without covariance data — unimportable "
+                       "(Decision D4: no covariance is invented)")
+            pending_gps = None
 
     line_notes: list[str] = []
 
@@ -213,11 +232,13 @@ def parse_starnet(text: str, name: str = "STAR*NET import") -> tuple[Project, Im
         if not line:
             # A blank line ends a direction set (STAR*NET convention).
             last_m_at = None
+            flush_gps()
             continue
         line_notes = []
         if line.startswith("#"):
             report.add(line_no, raw, "skipped", "comment line")
             last_m_at = None
+            flush_gps()
             continue
 
         # Descriptor after '&' carries no data.
@@ -228,6 +249,7 @@ def parse_starnet(text: str, name: str = "STAR*NET import") -> tuple[Project, Im
 
         # ---- inline commands -------------------------------------------
         if code_part.startswith("."):
+            flush_gps()
             tokens = code_part[1:].split()
             if not tokens:
                 report.add(line_no, raw, "skipped", "empty inline command")
@@ -295,6 +317,8 @@ def parse_starnet(text: str, name: str = "STAR*NET import") -> tuple[Project, Im
         tokens = code_part.split()
         code = tokens[0].upper()
         rest = tokens[1:]
+        if code != "G2":
+            flush_gps()
 
         def bad(note: str) -> None:
             nonlocal last_m_at
@@ -461,12 +485,41 @@ def parse_starnet(text: str, name: str = "STAR*NET import") -> tuple[Project, Im
                                 f"{sigma / RAD_PER_ARCSEC:.2f} arcsec from {why}")
                     continue  # keep last_m_at for grouping
             elif code == "G":
-                bad("GPS vector records are not imported by this build "
-                    "(STAR*NET GPS import is milestone M4)")
+                if len(rest) < 1 or len(rest[0].split("-")) != 2 or len(rest) < 4:
+                    bad("GPS vector line needs: G frm-to dE dN dH "
+                        "(followed by a G2 covariance line)")
+                    continue
+                frm, to = rest[0].split("-")
+                ensure_point(frm, line_no, raw)
+                ensure_point(to, line_no, raw)
+                pending_gps = {
+                    "line_no": line_no, "raw": raw, "frm": frm, "to": to,
+                    "d_e": float(rest[1]), "d_n": float(rest[2]), "d_h": float(rest[3]),
+                }
+                # Entry is added when the G2 line arrives (or as skipped
+                # by flush_gps if none does).
+            elif code == "G2":
+                if pending_gps is None:
+                    bad("G2 covariance line without a preceding G vector line")
+                    continue
+                if len(rest) < 6:
+                    bad("G2 line needs 6 covariance terms: ee en eh nn nh hh")
+                    flush_gps()
+                    continue
+                cov = tuple(float(x) for x in rest[:6])
+                g = pending_gps
+                pending_gps = None
+                proj.observations.append(
+                    GpsVectorObs(g["frm"], g["to"], g["d_e"], g["d_n"], g["d_h"], cov))
+                report.add(g["line_no"], g["raw"], "imported",
+                           "GPS vector; covariance from the following G2 line")
+                report.add(line_no, raw, "converted",
+                           f"covariance for the GPS vector on line {g['line_no']}")
             else:
                 bad(f"unrecognised record type {code!r}")
         except (ValueError, IndexError) as exc:
             bad(f"could not parse: {exc}")
         last_m_at = None if code != "M" else last_m_at
 
+    flush_gps()
     return proj, report

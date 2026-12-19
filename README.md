@@ -79,8 +79,8 @@ build.py / build_exe.bat / installer.iss   Windows packaging
 
 ## Roadmap
 
-- v1.1: STAR*NET `.dat` import; GNSS baseline-vector observations (ΔE/ΔN/ΔH
-  with full 3×3 covariance per vector)
+- v1.1 (shipped): STAR*NET `.dat` import; GNSS baseline-vector observations
+  (ΔE/ΔN/ΔH with full 3×3 covariance per vector)
 - Later: combined 3D adjustment, robust reweighting (Danish method),
   pre-analysis / network design tools
 

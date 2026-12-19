@@ -29,6 +29,27 @@ Observation equations and their partials:
 - **Coordinate observation**: f = the coordinate itself (a weighted prior).
 - **Height difference**: f = hⱼ − hᵢ. **Height observation**: f = hᵢ.
 
+## GNSS vectors and block weighting (v1.1)
+
+A GNSS baseline observes the coordinate differences (ΔE, ΔN, ΔH)
+between two points. Its components are correlated, so a vector cannot
+honestly be weighted as three independent scalars. NetAdjust assembles
+the weight matrix **P** in blocks: every scalar observation contributes
+a 1×1 block 1/σ², and every vector contributes the dense block
+**P**ᵥ = **C**ᵥ⁻¹, the inverse of the (ΔE, ΔN) marginal covariance.
+All downstream statistics then use the full matrices: vᵀ**P**v, and the
+residual cofactor **Qvv = P⁻¹ − A Qxx Aᵀ**, with redundancy numbers
+rᵢ = (**Qvv P**)ᵢᵢ. With a diagonal vector covariance the block path
+reduces exactly to independent component observations (a regression
+test pins this to machine precision).
+
+Because the 2D and 1D adjustments are separate, a vector is split:
+(ΔE, ΔN) with its 2×2 marginal covariance goes to the 2D adjustment,
+and ΔH with σ = √C_HH goes to the 1D adjustment. The cross-covariances
+C_EH and C_NH are not used by either — they are preserved in the stored
+observation and listed in the report. This is the one place v1.1 is
+not a full 3D treatment; a combined adjustment removes the split.
+
 ## Statistics
 
 At the solution, with residuals **v = l − f(x̂)** and cofactor

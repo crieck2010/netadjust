@@ -1,0 +1,186 @@
+{
+  "name": "Example (mixed): total station + GNSS vectors",
+  "units": "m",
+  "points": [
+    {
+      "id": "A",
+      "e": 1000.0,
+      "n": 1000.0,
+      "h": 100.0,
+      "fixed_e": true,
+      "fixed_n": true,
+      "fixed_h": true
+    },
+    {
+      "id": "B",
+      "e": 1200.0,
+      "n": 1000.0,
+      "h": 101.25,
+      "fixed_e": true,
+      "fixed_n": true
+    },
+    {
+      "id": "C",
+      "e": 1200.05,
+      "n": 1199.96,
+      "h": 102.11999999999999
+    },
+    {
+      "id": "D",
+      "e": 1000.05,
+      "n": 1199.96,
+      "h": 100.86999999999999
+    },
+    {
+      "id": "E",
+      "e": 1103.05,
+      "n": 1096.96,
+      "h": 101.52
+    }
+  ],
+  "observations": [
+    {
+      "type": "distance",
+      "from": "A",
+      "to": "B",
+      "value": 200.005,
+      "sigma": 0.005
+    },
+    {
+      "type": "distance",
+      "from": "B",
+      "to": "C",
+      "value": 199.994,
+      "sigma": 0.005
+    },
+    {
+      "type": "distance",
+      "from": "C",
+      "to": "D",
+      "value": 200.004,
+      "sigma": 0.005
+    },
+    {
+      "type": "distance",
+      "from": "D",
+      "to": "A",
+      "value": 200.007,
+      "sigma": 0.005
+    },
+    {
+      "type": "angle",
+      "at": "A",
+      "from": "D",
+      "to": "B",
+      "value_deg": 90.00111111111111,
+      "sigma_arcsec": 5.0
+    },
+    {
+      "type": "angle",
+      "at": "B",
+      "from": "A",
+      "to": "C",
+      "value_deg": 89.99861111111112,
+      "sigma_arcsec": 5.0
+    },
+    {
+      "type": "angle",
+      "at": "C",
+      "from": "B",
+      "to": "D",
+      "value_deg": 90.00138888888888,
+      "sigma_arcsec": 5.0
+    },
+    {
+      "type": "angle",
+      "at": "D",
+      "from": "C",
+      "to": "A",
+      "value_deg": 89.99888888888889,
+      "sigma_arcsec": 5.0
+    },
+    {
+      "type": "azimuth",
+      "from": "A",
+      "to": "B",
+      "value_deg": 90.00055555555556,
+      "sigma_arcsec": 3.0
+    },
+    {
+      "type": "gps_vector",
+      "from": "A",
+      "to": "E",
+      "d_e": 103.006,
+      "d_n": 96.995,
+      "d_h": 1.508,
+      "cov": {
+        "ee": 6.4e-05,
+        "en": 1.6e-05,
+        "eh": 8e-06,
+        "nn": 6.4e-05,
+        "nh": -6e-06,
+        "hh": 0.000225
+      }
+    },
+    {
+      "type": "gps_vector",
+      "from": "C",
+      "to": "E",
+      "d_e": -97.007,
+      "d_n": -102.996,
+      "d_h": -0.6059999999999943,
+      "cov": {
+        "ee": 6.4e-05,
+        "en": 1.6e-05,
+        "eh": 8e-06,
+        "nn": 6.4e-05,
+        "nh": -6e-06,
+        "hh": 0.000225
+      }
+    },
+    {
+      "type": "gps_vector",
+      "from": "D",
+      "to": "E",
+      "d_e": 103.005,
+      "d_n": -102.993,
+      "d_h": 0.6550000000000057,
+      "cov": {
+        "ee": 6.4e-05,
+        "en": 1.6e-05,
+        "eh": 8e-06,
+        "nn": 6.4e-05,
+        "nh": -6e-06,
+        "hh": 0.000225
+      }
+    },
+    {
+      "type": "height_diff",
+      "from": "A",
+      "to": "B",
+      "value": 1.252,
+      "sigma": 0.003
+    },
+    {
+      "type": "height_diff",
+      "from": "B",
+      "to": "C",
+      "value": 0.8469999999999943,
+      "sigma": 0.003
+    },
+    {
+      "type": "height_diff",
+      "from": "C",
+      "to": "D",
+      "value": -1.249,
+      "sigma": 0.003
+    },
+    {
+      "type": "height_diff",
+      "from": "D",
+      "to": "A",
+      "value": -0.8519999999999943,
+      "sigma": 0.003
+    }
+  ]
+}
