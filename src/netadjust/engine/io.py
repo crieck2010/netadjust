@@ -102,10 +102,29 @@ def project_from_dict(data: dict) -> Project:
     return proj
 
 
+def load_project_with_report(path: str | Path):
+    """Load a project; returns (Project, ImportReport | None).
+
+    The report is only produced for STAR*NET .dat files; other formats
+    return None.
+    """
+    path = Path(path)
+    if path.suffix.lower() == ".dat":
+        from .starnet import load_starnet
+
+        return load_starnet(path)
+    return load_project(path), None
+
+
 def load_project(path: str | Path) -> Project:
     path = Path(path)
     if path.suffix.lower() == ".json":
         return project_from_dict(json.loads(path.read_text(encoding="utf-8")))
+    if path.suffix.lower() == ".dat":
+        from .starnet import load_starnet
+
+        project, _report = load_starnet(path)
+        return project
     directory = path if path.is_dir() else path.parent
     with open(directory / "points.csv", newline="", encoding="utf-8") as f:
         point_rows = list(csv.DictReader(f))

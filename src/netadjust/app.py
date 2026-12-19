@@ -18,7 +18,7 @@ from .engine.adjust1d import adjust_level_network
 from .engine.adjust2d import adjust_network_2d
 from .engine.angles import ARCSEC_PER_RAD
 from .engine.example import TRUE, example_project
-from .engine.io import load_project
+from .engine.io import load_project, load_project_with_report
 from .engine.models import Project
 from .engine.report import adjusted_csv, render_text
 
@@ -78,19 +78,25 @@ class NetAdjustApp:
     def open_project(self):
         path = filedialog.askopenfilename(
             title="Open NetAdjust project",
-            filetypes=[("JSON project", "*.json"), ("All files", "*.*")],
+            filetypes=[("JSON project", "*.json"), ("STAR*NET data", "*.dat"),
+                       ("All files", "*.*")],
         )
         if not path:
             return
         try:
-            self.project = load_project(path)
+            self.project, import_report = load_project_with_report(path)
         except Exception as exc:  # surfaced to the user, not swallowed
             messagebox.showerror("Could not open project", str(exc))
             return
-        self.status.config(
-            text=f"{self.project.name}: {len(self.project.points)} points, "
-            f"{len(self.project.observations)} observations"
-        )
+        status = (f"{self.project.name}: {len(self.project.points)} points, "
+                  f"{len(self.project.observations)} observations")
+        if import_report is not None:
+            self.report_text.delete("1.0", "end")
+            self.report_text.insert("1.0", import_report.render_text())
+            n_skip = len(import_report.skipped)
+            if n_skip:
+                status += f" — import: {n_skip} line(s) skipped, see Report tab"
+        self.status.config(text=status)
 
     def load_example(self):
         self.project = example_project()

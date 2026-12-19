@@ -9,7 +9,7 @@ from pathlib import Path
 from .engine.adjust1d import adjust_level_network
 from .engine.adjust2d import adjust_network_2d
 from .engine.example import example_project
-from .engine.io import load_project, save_project_json
+from .engine.io import load_project, load_project_with_report, save_project_json
 from .engine.report import adjusted_csv, render_html, render_text
 
 
@@ -52,9 +52,18 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "adjust":
-        project = load_project(args.project)
+        project, import_report = load_project_with_report(args.project)
         out = Path(args.out) if args.out else None
-        return _run_and_write(project, out, Path(args.project).stem or "network")
+        stem = Path(args.project).stem or "network"
+        if import_report is not None:
+            print(import_report.render_text(), file=sys.stderr)
+            if out is not None:
+                out.mkdir(parents=True, exist_ok=True)
+                (out / f"{stem}-import-report.txt").write_text(
+                    import_report.render_text(), encoding="utf-8"
+                )
+                save_project_json(project, out / f"{stem}-project.json")
+        return _run_and_write(project, out, stem)
     if args.command == "demo":
         out = Path(args.out)
         out.mkdir(parents=True, exist_ok=True)
