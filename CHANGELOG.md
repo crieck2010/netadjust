@@ -1,5 +1,34 @@
 # Changelog
 
+## [1.1.1] — 2026-12-18
+Verification-pass release. The STAR*NET importer was checked against
+documentation retrieved from MicroSurvey's own Import Guide and
+helpdesk, and the engine was differentially tested against GNU Gama
+2.33 (an independent adjustment engine). Findings and fixes:
+- FIX (vendor semantics): the third field of an L/HD level record is
+  the STAR*NET weighting value (distance between benchmarks or number
+  of turns), not a standard error — the Import Guide's leveling pages
+  show "L 33-34 0.10031 61" and "L BM1-BM2 1.4521 3". v1.1.0 used it
+  as an absolute sigma. It is now converted with the documented level
+  model sigma = 0.003 * sqrt(value) and reported as converted with the
+  model named. The bundled fixture's L lines (which encoded the wrong
+  meaning) and the hand-built equivalent in tests/test_starnet.py were
+  updated to match; no other existing test changed.
+- FIX: .ORDER now also parses the documented point-order tokens
+  ATFROMTO / FROMATTO (either may appear alongside NE/EN); ATFROMTO
+  reorders A-record stations (at-from-to) instead of the line being
+  skipped and its angles parsed with the wrong station order.
+- Documented-but-unsupported records PH, SS, TB, T, TE, DV and V are
+  now skipped with specific reasons instead of a generic
+  "unrecognised record type" note.
+- Added tools/gama_diff.py (NetAdjust → GNU Gama XML converter and
+  coordinate differ) and tests/test_gama_diff.py (skips cleanly when
+  Gama is absent). Agreement on the bundled examples: 0.001 mm max
+  (example project, 10 coordinates) and 0.000 mm max (mixed project
+  conventional subset, 7 coordinates); pass bar is 1 mm.
+- Added tests/test_starnet_vendor.py pinning the vendor-documented
+  examples above. Suite: 49 tests.
+
 ## [1.1.0] — 2026-12-18
 - STAR*NET .dat import (engine/starnet.py): coordinates with fixed/free
   status, distances, angles, direction sets (shared orientation
